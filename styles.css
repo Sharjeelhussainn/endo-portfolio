@@ -24,7 +24,8 @@
   }
 }
 *{box-sizing:border-box}
-html,body{margin:0;height:100%}
+html{margin:0;height:100%;background:var(--header);overscroll-behavior-y:none}
+body{margin:0;min-height:100%;overscroll-behavior-y:none}
 body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
   background:var(--g50);color:var(--g800);-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;font-size:15px;line-height:1.4}
 button,input,select,textarea{font:inherit;color:inherit}
