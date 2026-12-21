@@ -2,7 +2,7 @@
 /* Endo Portfolio — root canal case portfolio + appointment tracker.
    All data stays on the device in IndexedDB. */
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const DEFAULT_STEPS = ['Pre-op', 'Access opening', 'Working length', 'Cleaning & shaping', 'Intracanal dressing', 'Master cone', 'Obturation', 'Post-op', 'Restoration', 'Other'];
 const DIAGNOSES = ['Symptomatic irreversible pulpitis', 'Asymptomatic irreversible pulpitis', 'Reversible pulpitis', 'Pulp necrosis', 'Previously treated', 'Previously initiated therapy', 'Normal pulp', 'Symptomatic apical periodontitis', 'Asymptomatic apical periodontitis', 'Acute apical abscess', 'Chronic apical abscess', 'Condensing osteitis'];
 const DEFAULT_SETTINGS = {
@@ -120,6 +120,16 @@ const stepIndex = s => { const i = S.settings.steps.indexOf(s); return i < 0 ? 9
 function photosOfPatient(pid) {
   return S.photos.filter(p => p.patientId === pid).sort((a, b) =>
     stepIndex(a.step) - stepIndex(b.step) || (vById(a.visitId)?.date || '').localeCompare(vById(b.visitId)?.date || '') || a.createdAt - b.createdAt);
+}
+/* before/after: her own pick, else first Pre-op and last Post-op/Restoration/Obturation photo */
+function beforeAfter(pid) {
+  const p = pById(pid) || {}, ph = photosOfPatient(pid), byId = id => id && ph.find(x => x.id === id);
+  let before = byId(p.beforePhoto), after = byId(p.afterPhoto);
+  const autoB = !before, autoA = !after;
+  if (!before) before = ph.find(x => x.step === 'Pre-op') || null;
+  if (!after) for (const st of ['Post-op', 'Restoration', 'Obturation']) { const c = ph.filter(x => x.step === st); if (c.length) { after = c[c.length - 1]; break; } }
+  if (before && after && before.id === after.id) { if (autoA) after = null; else before = null; }
+  return { before: before || null, after: after || null, autoB, autoA };
 }
 const isActive = p => p.status !== 'done';
 const isOverdue = p => isActive(p) && p.nextVisit && p.nextVisit < today();
@@ -311,6 +321,7 @@ function afterRender(name) {
     });
   }
   if (name === 'settings') mountSettings();
+  $$('img[data-full]').forEach(async img => { const u = await fullUrl(img.dataset.full); if (u && img.isConnected) img.src = u; });
 }
 
 /* ---------- Calendar view ---------- */
@@ -554,7 +565,8 @@ function openVisitSheet(pid, vid = null, presetDate = null) {
   const st = {
     steps: new Set(v ? v.steps : []),
     existing: v ? photosOfVisit(v.id).map(x => ({ id: x.id, step: x.step, orig: x.step, remove: false })) : [],
-    added: [], nv: 'gap'
+    added: [], nv: 'gap',
+    ba: { before: p.beforePhoto || null, after: p.afterPhoto || null }
   };
   const gap = Number(S.settings.gapDays) || 7;
   const gaps = [...new Set([3, 7, 14, gap])].sort((a, b) => a - b);
@@ -583,22 +595,25 @@ function openVisitSheet(pid, vid = null, presetDate = null) {
       const defaultStep = () => { const sel = steps.filter(x => st.steps.has(x)); return sel.length ? sel[sel.length - 1] : (S.visits.some(x => x.patientId === pid) ? 'Other' : steps[0]); };
       const stepOpts = cur => { const all = steps.includes(cur) ? steps : [...steps, cur]; return all.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join(''); };
       const drawPhotos = () => {
+        const tog = key => `<div class="ba-tog"><button type="button" data-ba="before|${key}" class="${st.ba.before === key ? 'on' : ''}">Before</button><button type="button" data-ba="after|${key}" class="${st.ba.after === key ? 'on' : ''}">After</button></div>`;
         const ex = st.existing.filter(x => !x.remove).map(x => {
           const ph = S.photos.find(y => y.id === x.id);
-          return `<div class="ph-item"><img src="${thumbUrl(ph)}" alt=""><button type="button" class="rm" data-rm="e:${x.id}" aria-label="Remove">${I.x.replace('width="20" height="20"', 'width="14" height="14"')}</button><select data-k="e:${x.id}">${stepOpts(x.step)}</select></div>`;
+          return `<div class="ph-item"><img src="${thumbUrl(ph)}" alt=""><button type="button" class="rm" data-rm="e:${x.id}" aria-label="Remove">${I.x.replace('width="20" height="20"', 'width="14" height="14"')}</button><select data-k="e:${x.id}">${stepOpts(x.step)}</select>${tog(x.id)}</div>`;
         });
-        const ad = st.added.map((x, i) => `<div class="ph-item"><img src="${x.url}" alt=""><button type="button" class="rm" data-rm="a:${i}" aria-label="Remove">${I.x.replace('width="20" height="20"', 'width="14" height="14"')}</button><select data-k="a:${i}">${stepOpts(x.step)}</select></div>`);
+        const ad = st.added.map((x, i) => `<div class="ph-item"><img src="${x.url}" alt=""><button type="button" class="rm" data-rm="a:${i}" aria-label="Remove">${I.x.replace('width="20" height="20"', 'width="14" height="14"')}</button><select data-k="a:${i}">${stepOpts(x.step)}</select>${tog('n:' + x.tmp)}</div>`);
         $('#v-photos', s).innerHTML = ex.concat(ad).join('');
       };
       drawPhotos();
-      const addFiles = files => { const ds = defaultStep(); Array.from(files || []).forEach(f => st.added.push({ file: f, url: URL.createObjectURL(f), step: ds })); drawPhotos(); };
+      const addFiles = files => { const ds = defaultStep(); Array.from(files || []).forEach(f => st.added.push({ file: f, url: URL.createObjectURL(f), step: ds, tmp: uid() })); drawPhotos(); };
       $('#v-cam', s).addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
       $('#v-gal', s).addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
       $('#v-photos', s).addEventListener('click', e => {
+        const t = e.target.closest('[data-ba]');
+        if (t) { const [which, key] = t.dataset.ba.split('|'); st.ba[which] = st.ba[which] === key ? null : key; const other = which === 'before' ? 'after' : 'before'; if (st.ba[other] === key) st.ba[other] = null; drawPhotos(); return; }
         const b = e.target.closest('[data-rm]'); if (!b) return;
         const [k, i] = b.dataset.rm.split(':');
-        if (k === 'e') st.existing.find(x => x.id === i).remove = true;
-        else { URL.revokeObjectURL(st.added[+i].url); st.added.splice(+i, 1); }
+        if (k === 'e') { st.existing.find(x => x.id === i).remove = true; ['before', 'after'].forEach(w => { if (st.ba[w] === i) st.ba[w] = null; }); }
+        else { const a = st.added[+i]; ['before', 'after'].forEach(w => { if (st.ba[w] === 'n:' + a.tmp) st.ba[w] = null; }); URL.revokeObjectURL(a.url); st.added.splice(+i, 1); }
         drawPhotos();
       });
       $('#v-photos', s).addEventListener('change', e => {
@@ -655,11 +670,13 @@ function openVisitSheet(pid, vid = null, presetDate = null) {
             const ph = { id, patientId: pid, visitId: visit.id, step: a.step, createdAt: Date.now() + i, thumb };
             await dbPut('photos', ph); S.photos.push(ph);
             URL.revokeObjectURL(a.url);
+            ['before', 'after'].forEach(w => { if (st.ba[w] === 'n:' + a.tmp) st.ba[w] = id; });
           }
+          const baIds = { beforePhoto: st.ba.before && !String(st.ba.before).startsWith('n:') ? st.ba.before : null, afterPhoto: st.ba.after && !String(st.ba.after).startsWith('n:') ? st.ba.after : null };
           st.added = [];
           let msg = 'Visit saved', action = null;
           if (!v) {
-            const pp = Object.assign({}, pById(pid), { updatedAt: Date.now() });
+            const pp = Object.assign({}, pById(pid), baIds, { updatedAt: Date.now() });
             if (st.nv === 'done') { pp.status = 'done'; pp.completedAt = Date.now(); pp.nextVisit = ''; pp.nextTime = ''; pp.nextPlan = ''; msg = 'Visit saved · case completed'; }
             else if (st.nv === 'none') { pp.nextVisit = ''; pp.nextTime = ''; pp.nextPlan = ''; }
             else {
@@ -667,6 +684,9 @@ function openVisitSheet(pid, vid = null, presetDate = null) {
               if (pp.nextVisit) { msg = 'Saved · next visit ' + relDay(pp.nextVisit); action = { label: 'Add to Calendar', act: 'ics', id: pid }; }
             }
             await dbPut('patients', pp); upsert(S.patients, pp);
+          } else {
+            const cur = pById(pid);
+            if (cur.beforePhoto !== baIds.beforePhoto || cur.afterPhoto !== baIds.afterPhoto) { const pp = Object.assign({}, cur, baIds, { updatedAt: Date.now() }); await dbPut('patients', pp); upsert(S.patients, pp); }
           }
           closeSheet(); rerender(); toast(msg, action);
         } catch (e) {
@@ -772,8 +792,11 @@ function portfolioGridHtml() {
   list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   if (!list.length) return `<div class="card empty">${S.photos.length ? 'No cases match.' : 'Cases with photos show up here. Add a visit with photos to start your portfolio.'}</div>`;
   return `<div class="pf-grid">${list.map(p => {
-    const ph = photosOfPatient(p.id); const cover = ph.find(x => x.step === 'Post-op') || ph.find(x => x.step === 'Obturation') || ph[0];
-    return `<div class="pf-card" data-go="#/case/${p.id}"><div class="pf-cover">${cover ? `<img src="${thumbUrl(cover)}" alt="" loading="lazy">` : I.tooth}<span class="n">${ph.length}</span></div>
+    const ph = photosOfPatient(p.id), ba = beforeAfter(p.id); const cover = ba.after || ph.find(x => x.step === 'Post-op') || ph.find(x => x.step === 'Obturation') || ph[0];
+    const coverHtml = ba.before && ba.after
+      ? `<div class="pf-cover split"><img src="${thumbUrl(ba.before)}" alt="" loading="lazy"><img src="${thumbUrl(ba.after)}" alt="" loading="lazy"><span class="n">${ph.length}</span><span class="ba-mini">Before · After</span></div>`
+      : `<div class="pf-cover">${cover ? `<img src="${thumbUrl(cover)}" alt="" loading="lazy">` : I.tooth}<span class="n">${ph.length}</span></div>`;
+    return `<div class="pf-card" data-go="#/case/${p.id}">${coverHtml}
       <div class="pf-meta"><div class="t" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.name)}</div><div class="s">${esc([p.tooth && 'Tooth ' + p.tooth, isActive(p) ? 'In progress' : 'Completed'].filter(Boolean).join(' · '))}</div></div></div>`;
   }).join('')}</div>`;
 }
@@ -788,9 +811,52 @@ function viewCase(id) {
     <div class="s" style="white-space:normal">${esc([p.tooth && 'Tooth ' + p.tooth, p.diagnosis, p.supervisor && 'Supervisor: ' + p.supervisor].filter(Boolean).join(' · '))}</div>
     <div class="btn-row" style="margin-top:10px"><button class="btn soft" data-go="#/patient/${p.id}">Open patient</button><button class="btn ghost" data-act="caseSheet" data-id="${p.id}">${I.file} Case PDF</button></div></div>`;
   if (!groups.length) h += `<div class="card empty">No photos yet.</div>`;
+  else h += baCardHtml(p.id);
   h += `<div class="card">` + groups.map((g, i) => `<div class="step-sec"><h4><i>${i + 1}</i>${esc(g.step)} <span class="muted small">(${g.items.length})</span></h4>
     <div class="ph-grid">${g.items.map(x => thumbHtml(x, 'case:' + p.id)).join('')}</div></div>`).join('') + `</div>`;
   return h;
+}
+
+function baCardHtml(pid) {
+  const { before, after, autoB, autoA } = beforeAfter(pid);
+  const fig = (ph, label, auto) => ph
+    ? `<figure data-act="view" data-id="${ph.id}" data-list="case:${pid}"><img src="${thumbUrl(ph)}" data-full="${ph.id}" alt=""><span class="tag">${label}</span><figcaption>${esc(ph.step)} · ${esc(fmtDate(vById(ph.visitId)?.date || ''))}${auto ? ' · auto' : ''}</figcaption></figure>`
+    : `<figure class="none"><span class="tag">${label}</span><div class="empty-ba">No ${label.toLowerCase()} photo yet</div></figure>`;
+  return `<div class="card"><h3><span class="sp">Before &amp; After</span>${before && after ? `<button class="chip solid" data-act="shareBA" data-id="${pid}">${I.share.replace('width="20" height="20"', 'width="14" height="14"')} Share image</button>` : ''}</h3>
+    <div class="ba">${fig(before, 'BEFORE', autoB)}${fig(after, 'AFTER', autoA)}</div>
+    <div class="muted small" style="margin-top:8px">Choose them while logging a visit (tap Before / After under a photo), or open any photo here and tap Before or After.</div></div>`;
+}
+async function composeBA(pid) {
+  const p = pById(pid), { before, after } = beforeAfter(pid);
+  const load = async ph => { const u = (await fullUrl(ph.id)) || thumbUrl(ph); return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('photo not readable')); i.src = u; }); };
+  const [a, b] = await Promise.all([load(before), load(after)]);
+  const H = 1200, pad = 40, gap = 24, foot = 110;
+  const wa = Math.round(a.naturalWidth * H / a.naturalHeight), wb = Math.round(b.naturalWidth * H / b.naturalHeight);
+  const W = pad * 2 + wa + gap + wb, c = document.createElement('canvas'); c.width = W; c.height = pad * 2 + H + foot;
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(a, pad, pad, wa, H); x.drawImage(b, pad + wa + gap, pad, wb, H);
+  const font = w => `${w} 44px -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif`;
+  const tag = (t, X) => { x.font = font('700'); const tw = x.measureText(t).width; x.fillStyle = 'rgba(20,40,75,.9)'; x.beginPath(); if (x.roundRect) x.roundRect(X + 20, pad + 20, tw + 40, 70, 14); else x.rect(X + 20, pad + 20, tw + 40, 70); x.fill(); x.fillStyle = '#fff'; x.fillText(t, X + 40, pad + 70); };
+  tag('BEFORE', pad); tag('AFTER', pad + wa + gap);
+  x.font = font('600'); x.fillStyle = '#14284B';
+  x.fillText([p.tooth && 'Tooth ' + p.tooth, p.diagnosis].filter(Boolean).join(' · ') || 'Root canal treatment', pad, pad + H + 72);
+  if (S.settings.doctor) { x.textAlign = 'right'; x.fillStyle = '#5F6B7D'; x.fillText('Dr. ' + S.settings.doctor, W - pad, pad + H + 72); }
+  return new Promise((res, rej) => c.toBlob(bl => bl ? res(bl) : rej(new Error('could not make image')), 'image/jpeg', 0.9));
+}
+function openShareBA(pid) {
+  const p = pById(pid);
+  openSheet(`<h2>Before &amp; After</h2><div class="progress" id="sb-prog">Preparing image…</div><div id="sb-prev"></div>
+    <p class="muted small" style="margin:8px 0 0">Shows the tooth and diagnosis only, not the patient's name.</p>
+    <div class="sheet-actions"><button class="btn ghost" data-act="closeSheet">Close</button><button class="btn primary" id="sb-go" disabled>${I.share} Share / Save</button></div>`, sh => {
+    let url = null;
+    composeBA(pid).then(blob => {
+      url = URL.createObjectURL(blob); $('#sb-prog', sh).hidden = true;
+      $('#sb-prev', sh).innerHTML = `<img src="${url}" alt="" style="width:100%;border-radius:12px;display:block;border:1px solid var(--g200)">`;
+      const b = $('#sb-go', sh); b.disabled = false;
+      b.onclick = () => saveFile(blob, `before-after${p.tooth ? '-tooth-' + String(p.tooth).replace(/[^\d]+/g, '-') : ''}.jpg`, 'Before & After');
+    }).catch(e => { $('#sb-prog', sh).textContent = 'Could not make the image: ' + e.message; });
+    return () => { if (url) URL.revokeObjectURL(url); };
+  });
 }
 
 /* ---------- Viewer ---------- */
@@ -817,6 +883,8 @@ async function showViewer() {
   $('#vw-cap').innerHTML = `<b>${esc(ph.step)}</b> · ${esc(p ? p.name : '')}${p && p.tooth ? ' · ' + esc(p.tooth) : ''}<br><span style="opacity:.7">${v ? esc(fmtLong(v.date)) : ''}</span>`;
   const sel = $('#vw-step'); const steps = S.settings.steps.includes(ph.step) ? S.settings.steps : [...S.settings.steps, ph.step];
   sel.innerHTML = steps.map(x => `<option ${x === ph.step ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  const ba = beforeAfter(ph.patientId);
+  $$('#viewer [data-act="vw-ba"]').forEach(b => b.classList.toggle('on', (b.dataset.k === 'before' ? ba.before : ba.after)?.id === ph.id));
   $('[data-act="vw-prev"]').style.visibility = VW.idx > 0 ? 'visible' : 'hidden';
   $('[data-act="vw-next"]').style.visibility = VW.idx < VW.list.length - 1 ? 'visible' : 'hidden';
   const u = await fullUrl(ph.id);
@@ -1043,6 +1111,7 @@ async function caseSheet(pid) {
   for (const ph of S.photos.filter(x => x.patientId === pid)) urls[ph.id] = await fullUrl(ph.id) || thumbUrl(ph);
   const html = `<h1>Root Canal Case Sheet</h1><div class="ph">${S.settings.doctor ? 'Dr. ' + esc(S.settings.doctor) + ' · ' : ''}${S.settings.clinic ? esc(S.settings.clinic) + ' · ' : ''}Printed ${esc(fmtLong(today()))}</div>
     <table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>
+    ${(() => { const ba = beforeAfter(pid); return ba.before || ba.after ? `<h2>Before &amp; After</h2><div class="pimgs">${[['Before', ba.before], ['After', ba.after]].filter(x => x[1]).map(([l, x]) => `<figure class="pba"><img src="${urls[x.id]}" alt=""><figcaption>${l} · ${esc(x.step)}</figcaption></figure>`).join('')}</div>` : ''; })()}
     <h2>Treatment record</h2>
     ${vs.map((v, i) => { const ph = photosOfVisit(v.id).sort((a, b) => stepIndex(a.step) - stepIndex(b.step)); return `<div class="pv"><b>Visit ${i + 1} — ${esc(fmtLong(v.date))}</b>${v.steps.length ? ' · ' + esc(v.steps.join(', ')) : ''}${v.notes ? `<div>${esc(v.notes)}</div>` : ''}
       ${ph.length ? `<div class="pimgs">${ph.map(x => `<figure><img src="${urls[x.id]}" alt=""><figcaption>${esc(x.step)}</figcaption></figure>`).join('')}</div>` : ''}</div>`; }).join('') || '<div>No visits recorded.</div>'}`;
@@ -1157,6 +1226,15 @@ document.addEventListener('click', async e => {
       case 'pfFilter': S.pfFilter = a.dataset.f; rerender(); break;
       case 'view': openViewer(a.dataset.list, id); break;
       case 'vw-close': closeViewer(); break;
+      case 'vw-ba': {
+        const ph = VW.list[VW.idx]; if (!ph) break;
+        const k = a.dataset.k === 'before' ? 'beforePhoto' : 'afterPhoto', o = k === 'beforePhoto' ? 'afterPhoto' : 'beforePhoto';
+        const cur = pById(ph.patientId), ba = beforeAfter(ph.patientId), isNow = (k === 'beforePhoto' ? ba.before : ba.after)?.id === ph.id;
+        const pp = Object.assign({}, cur, { [k]: isNow ? null : ph.id, updatedAt: Date.now() }); if (!isNow && pp[o] === ph.id) pp[o] = null;
+        await dbPut('patients', pp); upsert(S.patients, pp); showViewer();
+        toast(isNow ? `Removed as ${a.dataset.k}` : `Set as ${a.dataset.k} photo`); break;
+      }
+      case 'shareBA': openShareBA(id); break;
       case 'vw-prev': if (VW.idx > 0) { VW.idx--; showViewer(); } break;
       case 'vw-next': if (VW.idx < VW.list.length - 1) { VW.idx++; showViewer(); } break;
       case 'vw-share': {
