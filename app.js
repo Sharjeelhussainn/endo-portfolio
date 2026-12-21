@@ -2,7 +2,7 @@
 /* Endo Portfolio — root canal case portfolio + appointment tracker.
    All data stays on the device in IndexedDB. */
 
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.1.2';
 const DEFAULT_STEPS = ['Pre-op', 'Access opening', 'Working length', 'Cleaning & shaping', 'Intracanal dressing', 'Master cone', 'Obturation', 'Post-op', 'Restoration', 'Other'];
 const DIAGNOSES = ['Symptomatic irreversible pulpitis', 'Asymptomatic irreversible pulpitis', 'Reversible pulpitis', 'Pulp necrosis', 'Previously treated', 'Previously initiated therapy', 'Normal pulp', 'Symptomatic apical periodontitis', 'Asymptomatic apical periodontitis', 'Acute apical abscess', 'Chronic apical abscess', 'Condensing osteitis'];
 const DEFAULT_SETTINGS = {
@@ -910,14 +910,18 @@ function viewSettings() {
     <div class="muted small" style="text-align:center;margin:8px 0 4px">Endo Portfolio v${APP_VERSION}</div></div></div>`;
 }
 function mountSettings() {
-  $('#s-save').onclick = async () => {
+  const saveAll = async (quiet) => {
     const steps = $('#s-steps').value.split('\n').map(x => x.trim()).filter(Boolean);
     S.settings = Object.assign({}, S.settings, {
       doctor: $('#s-doc').value.trim().replace(/^dr\.?\s*/i, ''), gapDays: Math.max(1, Math.min(90, Number($('#s-gap').value) || 7)),
       steps: steps.length ? [...new Set(steps)] : DEFAULT_STEPS.slice(), waTemplate: $('#s-wa').value.trim() || DEFAULT_SETTINGS.waTemplate
     });
-    await saveSettings(); toast('Settings saved'); rerender();
+    await saveSettings(); toast('Saved');
   };
+  // save automatically when a field is changed (no need to press the button)
+  ['#s-doc', '#s-gap', '#s-steps', '#s-wa'].forEach(sel => $(sel).addEventListener('change', () => saveAll(true)));
+  $('#s-doc').addEventListener('input', () => { clearTimeout(mountSettings._t); mountSettings._t = setTimeout(() => saveAll(true), 800); });
+  $('#s-save').onclick = async () => { await saveAll(); rerender(); };
   $('#s-restore').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreBackup(f); });
   (async () => {
     const el = $('#s-storage'); if (!el) return;
