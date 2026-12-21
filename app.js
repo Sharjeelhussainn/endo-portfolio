@@ -888,7 +888,7 @@ function viewSettings() {
       <div class="theme-seg">${[['system', 'System', auto], ['light', 'Light', sun], ['dark', 'Dark', moon]].map(([k, l, ic]) => `<button class="${th === k ? 'on' : ''}" data-act="setTheme" data-t="${k}">${ic}${l}</button>`).join('')}</div>
       <div class="muted small" style="margin-top:8px">System follows your iPhone's Light/Dark setting automatically.</div></div>
     <div class="card"><h3>You</h3>
-      <label>Your name (shown as Dr. …)<input id="s-doc" value="${esc(s.doctor)}" placeholder="e.g. Ayesha" autocomplete="off"></label>
+      <label>Your name (shown as Dr. …)<input id="s-doc" value="${esc(s.doctor)}" placeholder="e.g. Dr. Soleha Hayat" autocomplete="off"></label>
       <label>Hospital / department (printed on case sheets)<input id="s-clinic" value="${esc(s.clinic || '')}" placeholder="e.g. Operative Dentistry, PIMS" autocomplete="off"></label>
       <label>Default gap to next visit (days)<input id="s-gap" type="number" inputmode="numeric" min="1" max="90" value="${esc(s.gapDays)}"></label></div>
     <div class="card"><h3>Treatment steps</h3>
@@ -1066,7 +1066,7 @@ function openOnboarding() {
   const step1 = () => `<div class="ob-icon">${I.tooth}</div>
     <h2 style="text-align:center">Welcome to Endo Portfolio</h2>
     <p class="muted" style="text-align:center;margin:-4px 0 6px">Your root canal cases, step photos and appointments in one place. Let's set it up.</p>
-    <label>Your name<input id="ob-name" value="${esc(st.doctor)}" placeholder="e.g. Ayesha (shown as Dr. Ayesha)" autocomplete="off"></label>
+    <label>Your name<input id="ob-name" value="${esc(st.doctor)}" placeholder="e.g. Dr. Soleha Hayat" autocomplete="off"></label>
     <label>Hospital / department (optional)<input id="ob-clinic" value="${esc(st.clinic || '')}" placeholder="e.g. Operative Dentistry, PIMS" autocomplete="off"></label>
     <label>Usual gap between visits (days)<input id="ob-gap" type="number" inputmode="numeric" min="1" max="90" value="${esc(st.gapDays)}"></label>
     <div class="lbl">Appearance</div>
