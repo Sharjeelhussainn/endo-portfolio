@@ -2,13 +2,13 @@
 /* Endo Portfolio — root canal case portfolio + appointment tracker.
    All data stays on the device in IndexedDB. */
 
-const APP_VERSION = '1.1.2';
+const APP_VERSION = '1.2.0';
 const DEFAULT_STEPS = ['Pre-op', 'Access opening', 'Working length', 'Cleaning & shaping', 'Intracanal dressing', 'Master cone', 'Obturation', 'Post-op', 'Restoration', 'Other'];
 const DIAGNOSES = ['Symptomatic irreversible pulpitis', 'Asymptomatic irreversible pulpitis', 'Reversible pulpitis', 'Pulp necrosis', 'Previously treated', 'Previously initiated therapy', 'Normal pulp', 'Symptomatic apical periodontitis', 'Asymptomatic apical periodontitis', 'Acute apical abscess', 'Chronic apical abscess', 'Condensing osteitis'];
 const DEFAULT_SETTINGS = {
   key: 'settings', doctor: '', gapDays: 7, steps: DEFAULT_STEPS.slice(),
   waTemplate: 'Assalam o Alaikum {name}, this is a reminder of your root canal appointment on {date}{time}. Please confirm if you can come. - {doctor}',
-  lastBackup: null, tipDismissed: false, backupDismissedAt: null, theme: 'system'
+  lastBackup: null, tipDismissed: false, backupDismissedAt: null, theme: 'system', onboarded: false, clinic: ''
 };
 
 /* light / dark theme */
@@ -251,11 +251,13 @@ function openSheet(html, mount) {
   sheetCleanup = mount ? mount(s) || null : null;
 }
 function closeSheet() {
+  sheetLocked = false;
   if (typeof sheetCleanup === 'function') sheetCleanup();
   sheetCleanup = null;
   $('#sheet-wrap').hidden = true; $('#sheet').innerHTML = ''; document.body.style.overflow = '';
 }
-$('#sheet-wrap').addEventListener('click', e => { if (e.target.id === 'sheet-wrap') closeSheet(); });
+let sheetLocked = false;
+$('#sheet-wrap').addEventListener('click', e => { if (e.target.id === 'sheet-wrap' && !sheetLocked) closeSheet(); });
 
 function setHeader(title, back, right = '') {
   $('#hdr-title').textContent = title;
@@ -887,6 +889,7 @@ function viewSettings() {
       <div class="muted small" style="margin-top:8px">System follows your iPhone's Light/Dark setting automatically.</div></div>
     <div class="card"><h3>You</h3>
       <label>Your name (shown as Dr. …)<input id="s-doc" value="${esc(s.doctor)}" placeholder="e.g. Ayesha" autocomplete="off"></label>
+      <label>Hospital / department (printed on case sheets)<input id="s-clinic" value="${esc(s.clinic || '')}" placeholder="e.g. Operative Dentistry, PIMS" autocomplete="off"></label>
       <label>Default gap to next visit (days)<input id="s-gap" type="number" inputmode="numeric" min="1" max="90" value="${esc(s.gapDays)}"></label></div>
     <div class="card"><h3>Treatment steps</h3>
       <div class="muted small">One per line. Used for visit chips and photo labels.</div>
@@ -913,13 +916,13 @@ function mountSettings() {
   const saveAll = async (quiet) => {
     const steps = $('#s-steps').value.split('\n').map(x => x.trim()).filter(Boolean);
     S.settings = Object.assign({}, S.settings, {
-      doctor: $('#s-doc').value.trim().replace(/^dr\.?\s*/i, ''), gapDays: Math.max(1, Math.min(90, Number($('#s-gap').value) || 7)),
+      doctor: $('#s-doc').value.trim().replace(/^dr\.?\s*/i, ''), clinic: $('#s-clinic').value.trim(), gapDays: Math.max(1, Math.min(90, Number($('#s-gap').value) || 7)),
       steps: steps.length ? [...new Set(steps)] : DEFAULT_STEPS.slice(), waTemplate: $('#s-wa').value.trim() || DEFAULT_SETTINGS.waTemplate
     });
     await saveSettings(); toast('Saved');
   };
   // save automatically when a field is changed (no need to press the button)
-  ['#s-doc', '#s-gap', '#s-steps', '#s-wa'].forEach(sel => $(sel).addEventListener('change', () => saveAll(true)));
+  ['#s-doc', '#s-clinic', '#s-gap', '#s-steps', '#s-wa'].forEach(sel => $(sel).addEventListener('change', () => saveAll(true)));
   $('#s-doc').addEventListener('input', () => { clearTimeout(mountSettings._t); mountSettings._t = setTimeout(() => saveAll(true), 800); });
   $('#s-save').onclick = async () => { await saveAll(); rerender(); };
   $('#s-restore').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreBackup(f); });
@@ -945,7 +948,7 @@ async function doBackup() {
   const prog = $('#s-prog'); if (prog) { prog.hidden = false; prog.textContent = 'Preparing backup…'; }
   try {
     const parts = [];
-    const { lastBackup, backupDismissedAt, tipDismissed, theme, ...settings } = S.settings;
+    const { lastBackup, backupDismissedAt, tipDismissed, theme, onboarded, ...settings } = S.settings;
     parts.push(`{"app":"endo-portfolio","format":1,"exportedAt":${JSON.stringify(new Date().toISOString())},"settings":${JSON.stringify(settings)},"patients":${JSON.stringify(S.patients)},"visits":${JSON.stringify(S.visits)},"photos":[`);
     for (let i = 0; i < S.photos.length; i++) {
       if (prog) prog.textContent = `Packing photo ${i + 1} of ${S.photos.length}…`;
@@ -996,7 +999,7 @@ async function caseSheet(pid) {
   const rows = [['Patient', p.name], ['Age / Gender', [p.age, p.gender].filter(Boolean).join(' / ')], ['MR / OPD no.', p.mr], ['Phone', p.phone], ['Tooth', p.tooth], ['Diagnosis', p.diagnosis], ['Supervisor', p.supervisor], ['Date started', p.startDate && fmtLong(p.startDate)], ['Status', isActive(p) ? 'In progress' : 'Completed'], ['Remarks', p.remarks]].filter(r => r[1]);
   const urls = {};
   for (const ph of S.photos.filter(x => x.patientId === pid)) urls[ph.id] = await fullUrl(ph.id) || thumbUrl(ph);
-  const html = `<h1>Root Canal Case Sheet</h1><div class="ph">${S.settings.doctor ? 'Dr. ' + esc(S.settings.doctor) + ' · ' : ''}Printed ${esc(fmtLong(today()))}</div>
+  const html = `<h1>Root Canal Case Sheet</h1><div class="ph">${S.settings.doctor ? 'Dr. ' + esc(S.settings.doctor) + ' · ' : ''}${S.settings.clinic ? esc(S.settings.clinic) + ' · ' : ''}Printed ${esc(fmtLong(today()))}</div>
     <table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>
     <h2>Treatment record</h2>
     ${vs.map((v, i) => { const ph = photosOfVisit(v.id).sort((a, b) => stepIndex(a.step) - stepIndex(b.step)); return `<div class="pv"><b>Visit ${i + 1} — ${esc(fmtLong(v.date))}</b>${v.steps.length ? ' · ' + esc(v.steps.join(', ')) : ''}${v.notes ? `<div>${esc(v.notes)}</div>` : ''}
@@ -1010,6 +1013,57 @@ async function caseSheet(pid) {
   }, 100);
 }
 window.addEventListener('afterprint', () => { $('#print').innerHTML = ''; clearFullCache(); });
+
+/* ---------- first-run welcome ---------- */
+function openOnboarding() {
+  const st = S.settings;
+  let theme = st.theme || 'system';
+  const sun = svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>');
+  const moon = svg('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>');
+  const auto = svg('<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>');
+  const step1 = () => `<div class="ob-icon">${I.tooth}</div>
+    <h2 style="text-align:center">Welcome to Endo Portfolio</h2>
+    <p class="muted" style="text-align:center;margin:-4px 0 6px">Your root canal cases, step photos and appointments in one place. Let's set it up.</p>
+    <label>Your name<input id="ob-name" value="${esc(st.doctor)}" placeholder="e.g. Ayesha (shown as Dr. Ayesha)" autocomplete="off"></label>
+    <label>Hospital / department (optional)<input id="ob-clinic" value="${esc(st.clinic || '')}" placeholder="e.g. Operative Dentistry, PIMS" autocomplete="off"></label>
+    <label>Usual gap between visits (days)<input id="ob-gap" type="number" inputmode="numeric" min="1" max="90" value="${esc(st.gapDays)}"></label>
+    <div class="lbl">Appearance</div>
+    <div class="theme-seg" id="ob-theme">${[['system', 'System', auto], ['light', 'Light', sun], ['dark', 'Dark', moon]].map(([k, l, ic]) => `<button type="button" class="${theme === k ? 'on' : ''}" data-t="${k}">${ic}${l}</button>`).join('')}</div>
+    <div class="ob-dots"><i class="on"></i><i></i></div>
+    <div class="sheet-actions"><button class="btn primary" id="ob-next">Next</button></div>`;
+  const step2 = () => `<div class="ob-icon">${I.download}</div>
+    <h2 style="text-align:center">Keep your cases safe</h2>
+    <p style="margin:0 0 10px">Your patients and photos are saved <b>only on this ${/iPad/.test(navigator.userAgent) ? 'iPad' : 'phone'}</b>. Nothing is uploaded anywhere.</p>
+    <div class="banner" style="margin:0 0 10px">${I.alert}<div>If the phone is lost, reset, or this app's icon is deleted, the data goes with it — unless you have a backup.</div></div>
+    <p style="margin:0 0 6px"><b>How to back up:</b> Settings → <b>Save backup</b> → <b>Save to Files</b> → iCloud Drive. Do it every week or two; the app will remind you.</p>
+    <p class="muted small" style="margin:0">On a new phone: install the app, then Settings → Restore and pick the backup file.</p>
+    <div class="ob-dots"><i></i><i class="on"></i></div>
+    <div class="sheet-actions"><button class="btn ghost" id="ob-back">Back</button><button class="btn primary" id="ob-done">Start using the app</button></div>`;
+  const mount1 = sh => {
+    $('#ob-theme', sh).addEventListener('click', e => {
+      const b = e.target.closest('[data-t]'); if (!b) return;
+      theme = b.dataset.t; applyTheme(theme);
+      $$('#ob-theme button', sh).forEach(x => x.classList.toggle('on', x === b));
+    });
+    $('#ob-next', sh).onclick = async () => {
+      S.settings = Object.assign({}, S.settings, {
+        doctor: $('#ob-name', sh).value.trim().replace(/^dr\.?\s*/i, ''), clinic: $('#ob-clinic', sh).value.trim(),
+        gapDays: Math.max(1, Math.min(90, Number($('#ob-gap', sh).value) || 7)), theme
+      });
+      await saveSettings();
+      sh.innerHTML = step2(); sh.scrollTop = 0; mount2(sh);
+    };
+  };
+  const mount2 = sh => {
+    $('#ob-back', sh).onclick = () => { sh.innerHTML = step1(); mount1(sh); };
+    $('#ob-done', sh).onclick = async () => {
+      S.settings.onboarded = true; S.settings.tipDismissed = S.settings.tipDismissed || isStandalone();
+      await saveSettings(); closeSheet(); rerender();
+      toast(S.settings.doctor ? `All set, Dr. ${S.settings.doctor}` : 'All set');
+    };
+  };
+  openSheet(step1(), sh => { sheetLocked = true; mount1(sh); });
+}
 
 /* ---------- global events ---------- */
 document.addEventListener('click', async e => {
@@ -1112,6 +1166,7 @@ async function loadAll() {
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
   lastRoute = location.hash; route();
+  if (!S.settings.onboarded) setTimeout(openOnboarding, 300);
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
   // refresh "today" when the app comes back to the foreground on a new day
   let lastDay = today();

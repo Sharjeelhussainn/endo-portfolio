@@ -279,6 +279,11 @@ select{background-image:linear-gradient(45deg,transparent 50%,var(--g600) 50%),l
 .theme-seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
 .theme-seg button{border:1px solid var(--g200);background:var(--surface);color:var(--g800);border-radius:12px;padding:10px 4px;font-weight:650;font-size:14px;display:flex;flex-direction:column;align-items:center;gap:4px}
 .theme-seg button.on{background:var(--primary);border-color:var(--primary);color:#fff}
+.ob-icon{width:56px;height:56px;border-radius:16px;background:var(--navy-soft);color:var(--ink);display:grid;place-items:center;margin:6px auto 10px}
+.ob-icon svg{width:28px;height:28px}
+.ob-dots{display:flex;gap:6px;justify-content:center;margin-top:16px}
+.ob-dots i{width:7px;height:7px;border-radius:50%;background:var(--g300)}
+.ob-dots i.on{background:var(--primary);width:18px;border-radius:4px}
 @page{margin:14mm}
 @media print{
   body{background:#fff}
