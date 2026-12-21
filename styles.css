@@ -24,7 +24,7 @@
   }
 }
 *{box-sizing:border-box}
-html{margin:0;height:100%;background:var(--header);overscroll-behavior-y:none}
+html{margin:0;background:var(--header);overscroll-behavior-y:none}
 body{margin:0;min-height:100%;overscroll-behavior-y:none}
 body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
   background:var(--g50);color:var(--g800);-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;font-size:15px;line-height:1.4}
@@ -41,7 +41,8 @@ header.top h1{font-size:18px;font-weight:650;margin:0 4px;flex:1;white-space:now
 .hdr-btn:active{background:rgba(255,255,255,.12)}
 #hdr-right{display:flex;gap:4px}
 
-main{padding:14px 14px calc(92px + env(safe-area-inset-bottom));max-width:1100px;margin:0 auto}
+main{padding:14px 14px calc(92px + env(safe-area-inset-bottom));max-width:1100px;margin:0 auto;
+  min-height:100vh;min-height:100lvh} /* iOS 26.1 lays short pages out shorter than the screen; keep every page full height so the tab bar sits at the bottom */
 
 /* tabs */
 nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--tabbar);border-top:1px solid var(--g200);
