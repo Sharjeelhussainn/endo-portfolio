@@ -1,6 +1,6 @@
 /* Offline support. Network-first so updates pushed to GitHub show up on next open;
    falls back to the cached copy when there is no signal. Patient data is in IndexedDB, not here. */
-const CACHE = 'endo-shell-v5';
+const CACHE = 'endo-shell-v6';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

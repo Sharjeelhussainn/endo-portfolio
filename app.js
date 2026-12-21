@@ -2,7 +2,7 @@
 /* Endo Portfolio — root canal case portfolio + appointment tracker.
    All data stays on the device in IndexedDB. */
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const DEFAULT_STEPS = ['Pre-op', 'Access opening', 'Working length', 'Cleaning & shaping', 'Intracanal dressing', 'Master cone', 'Obturation', 'Post-op', 'Restoration', 'Other'];
 const DIAGNOSES = ['Symptomatic irreversible pulpitis', 'Asymptomatic irreversible pulpitis', 'Reversible pulpitis', 'Pulp necrosis', 'Previously treated', 'Previously initiated therapy', 'Normal pulp', 'Symptomatic apical periodontitis', 'Asymptomatic apical periodontitis', 'Acute apical abscess', 'Chronic apical abscess', 'Condensing osteitis'];
 const DEFAULT_SETTINGS = {
@@ -227,7 +227,7 @@ async function saveFile(blob, name, title) {
   const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title }); return true; }
-    catch (e) { if (e && e.name === 'AbortError') return false; }
+    catch (e) { if (e && e.name === 'AbortError') return false; if (e && e.name === 'NotAllowedError') return 'needs-tap'; }
   }
   const u = URL.createObjectURL(blob); const a = document.createElement('a');
   a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove();
@@ -336,7 +336,7 @@ function banners() {
   }
   const hasData = S.patients.length > 0;
   const last = S.settings.lastBackup, dis = S.settings.backupDismissedAt;
-  const old = ms => !ms || (Date.now() - ms) > 14 * 864e5;
+  const old = ms => !ms || (Date.now() - ms) > 7 * 864e5;
   if (hasData && old(last) && old(dis)) {
     h += `<div class="banner">${I.download}<div><b>Back up your cases.</b> ${last ? 'Last backup was ' + Math.floor((Date.now() - last) / 864e5) + ' days ago.' : 'No backup yet.'} Everything lives only on this device. <a href="#/settings" style="color:var(--ink);font-weight:700">Back up now</a></div><button class="x" data-act="dismissBackup" aria-label="Dismiss">${I.x}</button></div>`;
   }
@@ -902,7 +902,7 @@ function viewSettings() {
     <div class="card"><h3>Backup</h3>
       <div class="muted small">All patients and photos live only on this device. Save a backup file to iCloud Drive / Files regularly, and use it to move to a new phone.</div>
       <div class="s" style="margin:8px 0;white-space:normal">Last backup: <b>${s.lastBackup ? esc(fmtLong(dstr(new Date(s.lastBackup)))) : 'never'}</b></div>
-      <div class="btn-row"><button class="btn primary" data-act="backup">${I.download} Save backup</button><label class="btn ghost" style="margin:0;text-transform:none;letter-spacing:0;font-size:14px">${I.upload} Restore<input class="vh" type="file" accept=".json,application/json" id="s-restore"></label></div>
+      <div class="btn-row"><button class="btn primary" id="s-backup">${I.download} Save backup</button><label class="btn ghost" style="margin:0;text-transform:none;letter-spacing:0;font-size:14px">${I.upload} Restore<input class="vh" type="file" accept=".json,application/json" id="s-restore"></label></div>
       <div class="progress" id="s-prog" hidden></div></div>
     <div class="card"><h3>Export</h3>
       <div class="muted small">Patient table as a spreadsheet file (opens in Numbers, Excel, or import into Notion).</div>
@@ -925,6 +925,7 @@ function mountSettings() {
   ['#s-doc', '#s-clinic', '#s-gap', '#s-steps', '#s-wa'].forEach(sel => $(sel).addEventListener('change', () => saveAll(true)));
   $('#s-doc').addEventListener('input', () => { clearTimeout(mountSettings._t); mountSettings._t = setTimeout(() => saveAll(true), 800); });
   $('#s-save').onclick = async () => { await saveAll(); rerender(); };
+  $('#s-backup').onclick = () => runBackup($('#s-prog'), $('#s-backup'), null);
   $('#s-restore').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreBackup(f); });
   (async () => {
     const el = $('#s-storage'); if (!el) return;
@@ -944,24 +945,65 @@ const saveSettings = () => dbPut('settings', S.settings);
 /* backup / restore / csv */
 const abToB64 = ab => new Promise(res => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.readAsDataURL(new Blob([ab])); });
 async function b64ToAb(b64) { const r = await fetch('data:application/octet-stream;base64,' + b64); return r.arrayBuffer(); }
-async function doBackup() {
-  const prog = $('#s-prog'); if (prog) { prog.hidden = false; prog.textContent = 'Preparing backup…'; }
+async function buildBackup(prog) {
+  const say = t => { if (prog) { prog.hidden = false; prog.textContent = t; } };
+  say('Preparing backup…');
+  const parts = [];
+  const { lastBackup, backupDismissedAt, tipDismissed, theme, onboarded, backupSnoozeUntil, ...settings } = S.settings;
+  parts.push(`{"app":"endo-portfolio","format":1,"exportedAt":${JSON.stringify(new Date().toISOString())},"settings":${JSON.stringify(settings)},"patients":${JSON.stringify(S.patients)},"visits":${JSON.stringify(S.visits)},"photos":[`);
+  for (let i = 0; i < S.photos.length; i++) {
+    say(`Packing photo ${i + 1} of ${S.photos.length}…`);
+    const ph = S.photos[i]; const img = await dbGet('images', ph.id);
+    const { thumb, ...meta } = ph;
+    parts.push((i ? ',' : '') + JSON.stringify(Object.assign(meta, { thumb: await abToB64(thumb), full: img ? await abToB64(img.data) : null })));
+  }
+  parts.push(']}');
+  return new Blob(parts, { type: 'application/json' });
+}
+/* builds the backup, opens the Share sheet (Save to Files). If iPhone wants a fresh tap
+   after the packing time, the button turns into "Save file" for one more tap. */
+async function runBackup(prog, btn, onDone) {
+  const say = t => { if (prog) { prog.hidden = false; prog.textContent = t; } };
+  const label = btn.innerHTML; btn.disabled = true;
   try {
-    const parts = [];
-    const { lastBackup, backupDismissedAt, tipDismissed, theme, onboarded, ...settings } = S.settings;
-    parts.push(`{"app":"endo-portfolio","format":1,"exportedAt":${JSON.stringify(new Date().toISOString())},"settings":${JSON.stringify(settings)},"patients":${JSON.stringify(S.patients)},"visits":${JSON.stringify(S.visits)},"photos":[`);
-    for (let i = 0; i < S.photos.length; i++) {
-      if (prog) prog.textContent = `Packing photo ${i + 1} of ${S.photos.length}…`;
-      const ph = S.photos[i]; const img = await dbGet('images', ph.id);
-      const { thumb, ...meta } = ph;
-      parts.push((i ? ',' : '') + JSON.stringify(Object.assign(meta, { thumb: await abToB64(thumb), full: img ? await abToB64(img.data) : null })));
-    }
-    parts.push(']}');
-    const blob = new Blob(parts, { type: 'application/json' });
-    if (prog) prog.textContent = `Backup ready (${(blob.size / 1048576).toFixed(1)} MB)`;
-    const ok = await saveFile(blob, `endo-backup-${today()}.json`, 'Endo Portfolio backup');
-    if (ok) { S.settings.lastBackup = Date.now(); await saveSettings(); toast('Backup saved'); rerender(); }
-  } catch (e) { console.error(e); toast('Backup failed: ' + e.message); }
+    const blob = await buildBackup(prog);
+    const name = `endo-backup-${today()}.json`, mb = (blob.size / 1048576).toFixed(1);
+    const finish = async () => {
+      S.settings.lastBackup = Date.now(); S.settings.backupSnoozeUntil = null; await saveSettings();
+      toast('Backup saved'); if (onDone) onDone(); rerender();
+    };
+    say(`Backup ready (${mb} MB)`);
+    const r = await saveFile(blob, name, 'Endo Portfolio backup');
+    if (r === true) return finish();
+    btn.disabled = false;
+    if (r === 'needs-tap') {
+      say(`Backup ready (${mb} MB) — tap Save file, then Save to Files`);
+      btn.innerHTML = `${I.download} Save file`;
+      btn.onclick = async () => { const r2 = await saveFile(blob, name, 'Endo Portfolio backup'); if (r2 === true) finish(); };
+    } else { say('Backup not saved — tap the button to try again.'); btn.innerHTML = label; }
+  } catch (e) { console.error(e); btn.disabled = false; btn.innerHTML = label; say('Backup failed: ' + (e.message || e)); }
+}
+const changedSince = ms => { ms = ms || 0; return S.patients.some(p => (p.updatedAt || p.createdAt || 0) > ms) || S.visits.some(v => (v.updatedAt || v.createdAt || 0) > ms) || S.photos.some(x => (x.createdAt || 0) > ms); };
+function backupDue() {
+  const st = S.settings;
+  if (!st.onboarded || !S.patients.length || !changedSince(st.lastBackup)) return false;
+  if (st.lastBackup && Date.now() - st.lastBackup < 7 * 864e5) return false;
+  if (st.backupSnoozeUntil && Date.now() < st.backupSnoozeUntil) return false;
+  return true;
+}
+function maybeBackupPrompt() { if (backupDue() && $('#sheet-wrap').hidden && $('#viewer').hidden) openBackupPrompt(); }
+function openBackupPrompt() {
+  const st = S.settings, days = st.lastBackup ? Math.floor((Date.now() - st.lastBackup) / 864e5) : null;
+  openSheet(`<div class="ob-icon">${I.download}</div>
+    <h2 style="text-align:center">Time to back up</h2>
+    <p class="muted" style="text-align:center;margin:-4px 0 10px">${st.lastBackup ? `Last backup was ${days} days ago.` : `You haven't saved a backup yet.`} ${S.patients.length} patient${S.patients.length === 1 ? '' : 's'} and ${S.photos.length} photo${S.photos.length === 1 ? '' : 's'} are only on this phone.</p>
+    <p class="small" style="margin:0">Tap <b>Save backup</b>, then choose <b>Save to Files</b> → <b>iCloud Drive</b>. It only takes a few seconds.</p>
+    <div class="progress" id="bk-prog" hidden></div>
+    <div class="sheet-actions"><button class="btn ghost" id="bk-later">Later</button><button class="btn primary" id="bk-go">${I.download} Save backup</button></div>`,
+    sh => {
+      $('#bk-later', sh).onclick = async () => { S.settings.backupSnoozeUntil = Date.now() + 864e5; await saveSettings(); closeSheet(); toast("OK, I'll ask again tomorrow"); };
+      $('#bk-go', sh).onclick = () => runBackup($('#bk-prog', sh), $('#bk-go', sh), closeSheet);
+    });
 }
 async function restoreBackup(file) {
   const prog = $('#s-prog'); if (prog) { prog.hidden = false; prog.textContent = 'Reading backup…'; }
@@ -1035,7 +1077,7 @@ function openOnboarding() {
     <h2 style="text-align:center">Keep your cases safe</h2>
     <p style="margin:0 0 10px">Your patients and photos are saved <b>only on this ${/iPad/.test(navigator.userAgent) ? 'iPad' : 'phone'}</b>. Nothing is uploaded anywhere.</p>
     <div class="banner" style="margin:0 0 10px">${I.alert}<div>If the phone is lost, reset, or this app's icon is deleted, the data goes with it — unless you have a backup.</div></div>
-    <p style="margin:0 0 6px"><b>How to back up:</b> Settings → <b>Save backup</b> → <b>Save to Files</b> → iCloud Drive. Do it every week or two; the app will remind you.</p>
+    <p style="margin:0 0 6px"><b>How to back up:</b> Settings → <b>Save backup</b> → <b>Save to Files</b> → iCloud Drive. Once a week the app will pop up and ask you to save a backup — it takes a few taps.</p>
     <p class="muted small" style="margin:0">On a new phone: install the app, then Settings → Restore and pick the backup file.</p>
     <div class="ob-dots"><i></i><i class="on"></i></div>
     <div class="sheet-actions"><button class="btn ghost" id="ob-back">Back</button><button class="btn primary" id="ob-done">Start using the app</button></div>`;
@@ -1131,7 +1173,6 @@ document.addEventListener('click', async e => {
         toast('Photo deleted'); break;
       }
       case 'caseSheet': caseSheet(id); break;
-      case 'backup': doBackup(); break;
       case 'csv': doCsv(); break;
       case 'setTheme': S.settings.theme = a.dataset.t; applyTheme(S.settings.theme); await saveSettings(); rerender(); break;
     }
@@ -1166,9 +1207,13 @@ async function loadAll() {
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
   lastRoute = location.hash; route();
-  if (!S.settings.onboarded) setTimeout(openOnboarding, 300);
+  if (!S.settings.onboarded) setTimeout(openOnboarding, 300); else setTimeout(maybeBackupPrompt, 800);
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
   // refresh "today" when the app comes back to the foreground on a new day
   let lastDay = today();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== lastDay) { lastDay = today(); S.selDate = lastDay; S.calMonth = null; rerender(); } });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (today() !== lastDay) { lastDay = today(); S.selDate = lastDay; S.calMonth = null; rerender(); }
+    setTimeout(maybeBackupPrompt, 500);
+  });
 })();
