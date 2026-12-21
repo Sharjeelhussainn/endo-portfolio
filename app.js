@@ -2,14 +2,25 @@
 /* Endo Portfolio — root canal case portfolio + appointment tracker.
    All data stays on the device in IndexedDB. */
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const DEFAULT_STEPS = ['Pre-op', 'Access opening', 'Working length', 'Cleaning & shaping', 'Intracanal dressing', 'Master cone', 'Obturation', 'Post-op', 'Restoration', 'Other'];
 const DIAGNOSES = ['Symptomatic irreversible pulpitis', 'Asymptomatic irreversible pulpitis', 'Reversible pulpitis', 'Pulp necrosis', 'Previously treated', 'Previously initiated therapy', 'Normal pulp', 'Symptomatic apical periodontitis', 'Asymptomatic apical periodontitis', 'Acute apical abscess', 'Chronic apical abscess', 'Condensing osteitis'];
 const DEFAULT_SETTINGS = {
   key: 'settings', doctor: '', gapDays: 7, steps: DEFAULT_STEPS.slice(),
   waTemplate: 'Assalam o Alaikum {name}, this is a reminder of your root canal appointment on {date}{time}. Please confirm if you can come. - {doctor}',
-  lastBackup: null, tipDismissed: false, backupDismissedAt: null
+  lastBackup: null, tipDismissed: false, backupDismissedAt: null, theme: 'system'
 };
+
+/* light / dark theme */
+const darkMQ = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+function applyTheme(t) {
+  t = ['light', 'dark', 'system'].includes(t) ? t : 'system';
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('endo-theme', t); } catch (_) { }
+  const dark = t === 'dark' || (t === 'system' && darkMQ && darkMQ.matches);
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = dark ? '#0E192C' : '#14284B';
+}
+if (darkMQ) (darkMQ.addEventListener ? darkMQ.addEventListener('change', () => applyTheme(S.settings.theme)) : darkMQ.addListener(() => applyTheme(S.settings.theme)));
 
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -325,7 +336,7 @@ function banners() {
   const last = S.settings.lastBackup, dis = S.settings.backupDismissedAt;
   const old = ms => !ms || (Date.now() - ms) > 14 * 864e5;
   if (hasData && old(last) && old(dis)) {
-    h += `<div class="banner">${I.download}<div><b>Back up your cases.</b> ${last ? 'Last backup was ' + Math.floor((Date.now() - last) / 864e5) + ' days ago.' : 'No backup yet.'} Everything lives only on this device. <a href="#/settings" style="color:var(--navy);font-weight:700">Back up now</a></div><button class="x" data-act="dismissBackup" aria-label="Dismiss">${I.x}</button></div>`;
+    h += `<div class="banner">${I.download}<div><b>Back up your cases.</b> ${last ? 'Last backup was ' + Math.floor((Date.now() - last) / 864e5) + ' days ago.' : 'No backup yet.'} Everything lives only on this device. <a href="#/settings" style="color:var(--ink);font-weight:700">Back up now</a></div><button class="x" data-act="dismissBackup" aria-label="Dismiss">${I.x}</button></div>`;
   }
   return h;
 }
@@ -355,7 +366,7 @@ function monthHtml() {
 function dayPanelHtml(d) {
   const t = today(), past = d < t;
   const due = dueOn(d), done = visitsOn(d);
-  let h = `<h3><span class="sp" style="text-transform:none;letter-spacing:0;font-size:16px;color:var(--navy)">${relDay(d) === fmtDate(d) ? fmtLong(d) : relDay(d) + ' · ' + fmtDate(d)}</span></h3>`;
+  let h = `<h3><span class="sp" style="text-transform:none;letter-spacing:0;font-size:16px;color:var(--ink)">${relDay(d) === fmtDate(d) ? fmtLong(d) : relDay(d) + ' · ' + fmtDate(d)}</span></h3>`;
   h += `<div class="lbl" style="margin-top:2px">${past ? 'Missed — did not come' : 'Appointments'} (${due.length})</div>`;
   h += due.length ? due.map(p => apptRow(p, past)).join('') : `<div class="empty">${past ? 'No missed patients.' : 'No appointments booked.'}</div>`;
   h += `<div class="lbl" style="margin-top:14px">Treated (${done.length})</div>`;
@@ -866,7 +877,14 @@ function viewStats() {
 function viewSettings() {
   setHeader('Settings');
   const s = S.settings;
+  const th = s.theme || 'system';
+  const sun = svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>');
+  const moon = svg('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>');
+  const auto = svg('<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>');
   return `<div class="two-col"><div>
+    <div class="card"><h3>Appearance</h3>
+      <div class="theme-seg">${[['system', 'System', auto], ['light', 'Light', sun], ['dark', 'Dark', moon]].map(([k, l, ic]) => `<button class="${th === k ? 'on' : ''}" data-act="setTheme" data-t="${k}">${ic}${l}</button>`).join('')}</div>
+      <div class="muted small" style="margin-top:8px">System follows your iPhone's Light/Dark setting automatically.</div></div>
     <div class="card"><h3>You</h3>
       <label>Your name (shown as Dr. …)<input id="s-doc" value="${esc(s.doctor)}" placeholder="e.g. Ayesha" autocomplete="off"></label>
       <label>Default gap to next visit (days)<input id="s-gap" type="number" inputmode="numeric" min="1" max="90" value="${esc(s.gapDays)}"></label></div>
@@ -923,7 +941,7 @@ async function doBackup() {
   const prog = $('#s-prog'); if (prog) { prog.hidden = false; prog.textContent = 'Preparing backup…'; }
   try {
     const parts = [];
-    const { lastBackup, backupDismissedAt, tipDismissed, ...settings } = S.settings;
+    const { lastBackup, backupDismissedAt, tipDismissed, theme, ...settings } = S.settings;
     parts.push(`{"app":"endo-portfolio","format":1,"exportedAt":${JSON.stringify(new Date().toISOString())},"settings":${JSON.stringify(settings)},"patients":${JSON.stringify(S.patients)},"visits":${JSON.stringify(S.visits)},"photos":[`);
     for (let i = 0; i < S.photos.length; i++) {
       if (prog) prog.textContent = `Packing photo ${i + 1} of ${S.photos.length}…`;
@@ -1057,6 +1075,7 @@ document.addEventListener('click', async e => {
       case 'caseSheet': caseSheet(id); break;
       case 'backup': doBackup(); break;
       case 'csv': doCsv(); break;
+      case 'setTheme': S.settings.theme = a.dataset.t; applyTheme(S.settings.theme); await saveSettings(); rerender(); break;
     }
     return;
   }
@@ -1077,6 +1096,7 @@ async function loadAll() {
   S.patients = pts; S.visits = vis; S.photos = phs;
   S.settings = Object.assign({}, DEFAULT_SETTINGS, set || {});
   if (!Array.isArray(S.settings.steps) || !S.settings.steps.length) S.settings.steps = DEFAULT_STEPS.slice();
+  applyTheme(S.settings.theme);
   thumbCache.forEach(u => URL.revokeObjectURL(u)); thumbCache.clear();
 }
 (async function boot() {
