@@ -2,7 +2,7 @@
 /* Endo Portfolio — root canal case portfolio + appointment tracker.
    All data stays on the device in IndexedDB. */
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const DEFAULT_STEPS = ['Pre-op', 'Access opening', 'Working length', 'Cleaning & shaping', 'Intracanal dressing', 'Master cone', 'Obturation', 'Post-op', 'Restoration', 'Other'];
 const DIAGNOSES = ['Symptomatic irreversible pulpitis', 'Asymptomatic irreversible pulpitis', 'Reversible pulpitis', 'Pulp necrosis', 'Previously treated', 'Previously initiated therapy', 'Normal pulp', 'Symptomatic apical periodontitis', 'Asymptomatic apical periodontitis', 'Acute apical abscess', 'Chronic apical abscess', 'Condensing osteitis'];
 const DEFAULT_SETTINGS = {
@@ -159,24 +159,33 @@ function clearFullCache() { fullCache.forEach(u => URL.revokeObjectURL(u)); full
 function loadImg(file) {
   return new Promise((res, rej) => {
     const u = URL.createObjectURL(file); const i = new Image();
-    i.onload = () => res({ img: i, url: u });
-    i.onerror = () => { URL.revokeObjectURL(u); rej(new Error('Could not read this photo')); };
+    const t = setTimeout(() => { URL.revokeObjectURL(u); rej(new Error('timed out')); }, 25000);
+    i.onload = () => { clearTimeout(t); res({ src: i, w: i.naturalWidth, h: i.naturalHeight, done: () => URL.revokeObjectURL(u) }); };
+    i.onerror = () => { clearTimeout(t); URL.revokeObjectURL(u); rej(new Error('not readable')); };
     i.src = u;
   });
 }
-function resizeTo(img, max, q) {
-  const w = img.naturalWidth, h = img.naturalHeight, s = Math.min(1, max / Math.max(w, h));
-  const c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
-  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
-  return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Could not save photo')), 'image/jpeg', q));
+async function decodeImage(file) {
+  try { const r = await loadImg(file); if (r.w && r.h) return r; r.done(); } catch (_) { }
+  if (self.createImageBitmap) {
+    try { const b = await createImageBitmap(file); return { src: b, w: b.width, h: b.height, done: () => b.close && b.close() }; } catch (_) { }
+  }
+  const kind = (file.type || (file.name || '').split('.').pop() || 'unknown').toString();
+  throw new Error(`This photo couldn't be opened (${kind}). Try another photo, or a screenshot of it.`);
+}
+function resizeTo(d, max, q) {
+  const s = Math.min(1, max / Math.max(d.w, d.h));
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(d.w * s)); c.height = Math.max(1, Math.round(d.h * s));
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(d.src, 0, 0, c.width, c.height);
+  return new Promise((res, rej) => c.toBlob(b => { c.width = c.height = 1; b ? res(b) : rej(new Error('Could not prepare the photo (phone memory full?)')); }, 'image/jpeg', q));
 }
 async function processImage(file) {
-  const { img, url } = await loadImg(file);
+  const d = await decodeImage(file);
   try {
-    const full = await resizeTo(img, 1800, 0.84);
-    const thumb = await resizeTo(img, 420, 0.75);
+    const full = await resizeTo(d, 1800, 0.84);
+    const thumb = await resizeTo(d, 420, 0.75);
     return { full: await full.arrayBuffer(), thumb: await thumb.arrayBuffer() };
-  } finally { URL.revokeObjectURL(url); }
+  } finally { d.done(); }
 }
 
 /* contact links */
@@ -482,7 +491,7 @@ function viewPatient(id) {
   // visits
   h += `<div class="card"><h3><span class="sp">Visits (${vs.length}) · ${nPh} photo${nPh === 1 ? '' : 's'}</span><button class="chip solid" data-act="addVisit" data-id="${p.id}">${I.plus.replace('width="20" height="20"', 'width="14" height="14"')} Add visit</button></h3>`;
   h += vs.length ? vs.map((v, i) => visitItem(v, i)).join('') : `<div class="empty">No visits yet. Add the first visit with pre-op photos.</div>`;
-  h += `</div>`;
+  h += `<button class="btn primary block" data-act="addVisit" data-id="${p.id}" style="margin-top:12px">${I.camera} New visit with photos</button></div>`;
   if (isActive(p)) h += `<button class="btn ghost block" data-act="complete" data-id="${p.id}" style="margin-bottom:12px">${I.check} Mark case completed</button>`;
   h += `<button class="danger-link" data-act="delPatient" data-id="${p.id}">Delete patient</button>`;
   h += `</div></div>`;
@@ -494,7 +503,8 @@ function visitItem(v, i) {
       <button class="icon-btn sm" data-act="editVisit" data-id="${v.id}" aria-label="Edit visit">${I.edit}</button></div>
     ${v.steps.length ? `<div class="chips">${v.steps.map(s => `<span class="chip navy">${esc(s)}</span>`).join('')}</div>` : ''}
     ${v.notes ? `<p class="notes">${esc(v.notes)}</p>` : ''}
-    ${ph.length ? `<div class="thumbs">${ph.map(x => thumbHtml(x, 'visit:' + v.id)).join('')}</div>` : ''}</div>`;
+    ${ph.length ? `<div class="thumbs">${ph.map(x => thumbHtml(x, 'visit:' + v.id)).join('')}</div>` : ''}
+    <button class="add-ph" data-act="addPhotos" data-id="${v.id}">${I.camera.replace('width="20" height="20"', 'width="16" height="16"')} Add photos</button></div>`;
 }
 
 /* ---------- Patient form ---------- */
@@ -579,8 +589,8 @@ function openVisitSheet(pid, vid = null, presetDate = null) {
     <label>Notes<textarea id="v-notes" rows="3" placeholder="e.g. WL MB 20.5, DB 20, P 21 mm · NaOCl · CaOH dressing">${esc(v?.notes || '')}</textarea></label>
     <div class="lbl">Photos & X-rays</div>
     <div class="photo-btns">
-      <label class="btn ghost" style="margin:0;text-transform:none;letter-spacing:0;font-size:15px">${I.camera} Take photo<input class="vh" type="file" accept="image/*" capture="environment" id="v-cam"></label>
-      <label class="btn ghost" style="margin:0;text-transform:none;letter-spacing:0;font-size:15px">${I.image} From gallery<input class="vh" type="file" accept="image/*" multiple id="v-gal"></label>
+      <div class="btn ghost filebtn">${I.camera} Take photo<input type="file" accept="image/*" capture="environment" id="v-cam" aria-label="Take photo"></div>
+      <div class="btn ghost filebtn">${I.image} From gallery<input type="file" accept="image/*" multiple id="v-gal" aria-label="Choose photos from gallery"></div>
     </div>
     <div class="ph-edit" id="v-photos"></div>
     ${v ? '' : `<div class="lbl" style="margin-top:18px">Next visit</div>
@@ -600,11 +610,25 @@ function openVisitSheet(pid, vid = null, presetDate = null) {
           const ph = S.photos.find(y => y.id === x.id);
           return `<div class="ph-item"><img src="${thumbUrl(ph)}" alt=""><button type="button" class="rm" data-rm="e:${x.id}" aria-label="Remove">${I.x.replace('width="20" height="20"', 'width="14" height="14"')}</button><select data-k="e:${x.id}">${stepOpts(x.step)}</select>${tog(x.id)}</div>`;
         });
-        const ad = st.added.map((x, i) => `<div class="ph-item"><img src="${x.url}" alt=""><button type="button" class="rm" data-rm="a:${i}" aria-label="Remove">${I.x.replace('width="20" height="20"', 'width="14" height="14"')}</button><select data-k="a:${i}">${stepOpts(x.step)}</select>${tog('n:' + x.tmp)}</div>`);
+        const ad = st.added.map((x, i) => `<div class="ph-item ${x.status}">${x.status === 'err' ? `<div class="ph-err">${esc(x.err)}</div>` : `<img src="${x.url}" alt="">`}${x.status === 'busy' ? '<div class="ph-busy">Preparing…</div>' : ''}<button type="button" class="rm" data-rm="a:${i}" aria-label="Remove">${I.x.replace('width="20" height="20"', 'width="14" height="14"')}</button><select data-k="a:${i}">${stepOpts(x.step)}</select>${tog('n:' + x.tmp)}</div>`);
         $('#v-photos', s).innerHTML = ex.concat(ad).join('');
       };
       drawPhotos();
-      const addFiles = files => { const ds = defaultStep(); Array.from(files || []).forEach(f => st.added.push({ file: f, url: URL.createObjectURL(f), step: ds, tmp: uid() })); drawPhotos(); };
+      st.queue = Promise.resolve();
+      const addFiles = files => {
+        const list = Array.from(files || []);
+        if (!list.length) { toast('No photo was picked. Please try again.'); return; }
+        const ds = defaultStep();
+        list.forEach(f => {
+          const a = { file: f, url: '', step: ds, tmp: uid(), status: 'busy' };
+          st.added.push(a);
+          a.proc = st.queue = st.queue.then(() => processImage(f)).then(r => {
+            a.data = r; a.status = 'ok'; a.url = URL.createObjectURL(new Blob([r.thumb], { type: 'image/jpeg' })); a.file = null;
+          }).catch(e => { a.status = 'err'; a.err = e.message || 'Could not open this photo'; }).then(() => { if (s.isConnected) drawPhotos(); });
+        });
+        drawPhotos();
+        setTimeout(() => $('#v-photos', s)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+      };
       $('#v-cam', s).addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
       $('#v-gal', s).addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
       $('#v-photos', s).addEventListener('click', e => {
@@ -613,7 +637,7 @@ function openVisitSheet(pid, vid = null, presetDate = null) {
         const b = e.target.closest('[data-rm]'); if (!b) return;
         const [k, i] = b.dataset.rm.split(':');
         if (k === 'e') { st.existing.find(x => x.id === i).remove = true; ['before', 'after'].forEach(w => { if (st.ba[w] === i) st.ba[w] = null; }); }
-        else { const a = st.added[+i]; ['before', 'after'].forEach(w => { if (st.ba[w] === 'n:' + a.tmp) st.ba[w] = null; }); URL.revokeObjectURL(a.url); st.added.splice(+i, 1); }
+        else { const a = st.added[+i]; ['before', 'after'].forEach(w => { if (st.ba[w] === 'n:' + a.tmp) st.ba[w] = null; }); if (a.url) URL.revokeObjectURL(a.url); st.added.splice(+i, 1); }
         drawPhotos();
       });
       $('#v-photos', s).addEventListener('change', e => {
@@ -662,19 +686,22 @@ function openVisitSheet(pid, vid = null, presetDate = null) {
             if (x.remove) await deletePhoto(x.id);
             else if (x.step !== x.orig) { const ph = Object.assign({}, S.photos.find(y => y.id === x.id), { step: x.step }); await dbPut('photos', ph); upsert(S.photos, ph); }
           }
+          if (st.added.some(a => a.status === 'busy')) { prog.hidden = false; prog.textContent = 'Finishing photos…'; await Promise.all(st.added.map(a => a.proc)); }
+          const bad = st.added.filter(a => a.status === 'err').length;
+          st.added = st.added.filter(a => a.status === 'ok');
           for (let i = 0; i < st.added.length; i++) {
             prog.hidden = false; prog.textContent = `Saving photo ${i + 1} of ${st.added.length}…`;
-            const a = st.added[i]; const { full, thumb } = await processImage(a.file);
+            const a = st.added[i]; const { full, thumb } = a.data;
             const id = uid();
             await dbPut('images', { id, data: full, type: 'image/jpeg' });
             const ph = { id, patientId: pid, visitId: visit.id, step: a.step, createdAt: Date.now() + i, thumb };
             await dbPut('photos', ph); S.photos.push(ph);
-            URL.revokeObjectURL(a.url);
+            if (a.url) URL.revokeObjectURL(a.url);
             ['before', 'after'].forEach(w => { if (st.ba[w] === 'n:' + a.tmp) st.ba[w] = id; });
           }
           const baIds = { beforePhoto: st.ba.before && !String(st.ba.before).startsWith('n:') ? st.ba.before : null, afterPhoto: st.ba.after && !String(st.ba.after).startsWith('n:') ? st.ba.after : null };
           st.added = [];
-          let msg = 'Visit saved', action = null;
+          let msg = bad ? `Visit saved · ${bad} photo${bad > 1 ? 's' : ''} couldn't be added` : 'Visit saved', action = null;
           if (!v) {
             const pp = Object.assign({}, pById(pid), baIds, { updatedAt: Date.now() });
             if (st.nv === 'done') { pp.status = 'done'; pp.completedAt = Date.now(); pp.nextVisit = ''; pp.nextTime = ''; pp.nextPlan = ''; msg = 'Visit saved · case completed'; }
@@ -693,7 +720,7 @@ function openVisitSheet(pid, vid = null, presetDate = null) {
           console.error(e); btn.disabled = false; prog.hidden = false; prog.textContent = 'Could not save: ' + (e.message || e);
         }
       };
-      return () => st.added.forEach(a => URL.revokeObjectURL(a.url));
+      return () => st.added.forEach(a => { if (a.url) URL.revokeObjectURL(a.url); });
     });
 }
 async function deletePhoto(id) {
@@ -970,7 +997,7 @@ function viewSettings() {
     <div class="card"><h3>Backup</h3>
       <div class="muted small">All patients and photos live only on this device. Save a backup file to iCloud Drive / Files regularly, and use it to move to a new phone.</div>
       <div class="s" style="margin:8px 0;white-space:normal">Last backup: <b>${s.lastBackup ? esc(fmtLong(dstr(new Date(s.lastBackup)))) : 'never'}</b></div>
-      <div class="btn-row"><button class="btn primary" id="s-backup">${I.download} Save backup</button><label class="btn ghost" style="margin:0;text-transform:none;letter-spacing:0;font-size:14px">${I.upload} Restore<input class="vh" type="file" accept=".json,application/json" id="s-restore"></label></div>
+      <div class="btn-row"><button class="btn primary" id="s-backup">${I.download} Save backup</button><div class="btn ghost filebtn">${I.upload} Restore<input type="file" accept=".json,application/json" id="s-restore" aria-label="Restore from backup"></div></div>
       <div class="progress" id="s-prog" hidden></div></div>
     <div class="card"><h3>Export</h3>
       <div class="muted small">Patient table as a spreadsheet file (opens in Numbers, Excel, or import into Notion).</div>
@@ -1200,6 +1227,7 @@ document.addEventListener('click', async e => {
       case 'editPatient': openPatientSheet(id); break;
       case 'addVisit': openVisitSheet(id); break;
       case 'editVisit': { const v = vById(id); if (v) openVisitSheet(v.patientId, id); break; }
+      case 'addPhotos': { const v = vById(id); if (!v) break; openVisitSheet(v.patientId, id); setTimeout(() => $('#sheet .photo-btns')?.scrollIntoView({ block: 'center' }), 60); break; }
       case 'nextVisit': openNextVisitSheet(id); break;
       case 'book': openBookSheet(d); break;
       case 'logPast': openPickPatientForVisit(d); break;

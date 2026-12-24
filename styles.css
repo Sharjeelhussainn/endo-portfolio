@@ -302,6 +302,14 @@ select{background-image:linear-gradient(45deg,transparent 50%,var(--g600) 50%),l
 .vw-ba{display:flex;gap:8px;margin-top:10px}
 .vw-ba button{flex:1;padding:9px;border-radius:10px;background:rgba(255,255,255,.1);color:#fff;font-weight:700;font-size:14px}
 .vw-ba button.on{background:#fff;color:#14284B}
+/* file pickers: the real input covers the whole button so iPhone opens it on any tap */
+.filebtn{position:relative;overflow:hidden;cursor:pointer;margin:0}
+.filebtn input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;padding:0;border:0;min-height:0;font-size:200px;cursor:pointer;z-index:2}
+.ph-item.busy img{opacity:.45}
+.ph-busy{position:absolute;left:0;right:0;top:0;aspect-ratio:1/1;display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--ink);background:var(--g100);border-radius:10px}
+.ph-err{aspect-ratio:1/1;border-radius:10px;background:var(--red-soft);color:var(--red);font-size:11px;font-weight:600;padding:8px;display:flex;align-items:center;text-align:center;overflow:hidden}
+.ph-item.err select,.ph-item.err .ba-tog{display:none}
+.add-ph{display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:13px;font-weight:700;color:var(--ink);background:var(--navy-soft);border-radius:999px;padding:6px 12px}
 @page{margin:14mm}
 @media print{
   body{background:#fff}
